@@ -8,6 +8,7 @@ the packet parser can be developed without hardware.
     python3 tools/monitor/monitor.py --demo
     python3 tools/monitor/monitor.py --port /dev/ttyUSB0
     python3 tools/monitor/monitor.py --port /dev/ttyACM0
+    python3 tools/monitor/monitor.py --tcp 192.168.4.1:3333
     python3 tools/monitor/monitor.py --replay capture.bin
     python3 tools/monitor/monitor.py --self-test
 """
@@ -17,6 +18,7 @@ from __future__ import annotations
 import argparse
 import math
 import queue
+import socket
 import struct
 import sys
 import threading
@@ -290,6 +292,34 @@ class SerialSource(Source):
                 self.record.close()
 
 
+class TcpSource(Source):
+    def __init__(self, callback, endpoint: str) -> None:
+        super().__init__(callback)
+        self.endpoint = endpoint
+        self.parser = Parser()
+
+    def run(self) -> None:
+        host, _, port_text = self.endpoint.rpartition(":")
+        if not host:
+            print("--tcp expects HOST:PORT", file=sys.stderr)
+            return
+        try:
+            with socket.create_connection((host, int(port_text)), timeout=5) as sock:
+                sock.settimeout(0.2)
+                print(f"connected to {self.endpoint}")
+                while not self._stop.is_set():
+                    try:
+                        chunk = sock.recv(4096)
+                    except socket.timeout:
+                        continue
+                    if not chunk:
+                        break
+                    for packet in self.parser.feed(chunk):
+                        self.callback(packet)
+        except Exception as error:
+            print(f"tcp error: {error}", file=sys.stderr)
+
+
 class ReplaySource(Source):
     def __init__(self, callback, path: str) -> None:
         super().__init__(callback)
@@ -519,6 +549,7 @@ def run_self_test() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", help="serial port, e.g. /dev/ttyUSB0, /dev/ttyACM0, or auto")
+    parser.add_argument("--tcp", help="Wi-Fi TCP endpoint, e.g. 192.168.4.1:3333")
     parser.add_argument("--baud", type=int, default=BAUD)
     parser.add_argument("--demo", action="store_true", help="synthetic moving target, no hardware")
     parser.add_argument("--replay", help="replay a raw telemetry capture")
@@ -530,7 +561,7 @@ def main() -> int:
     if args.self_test:
         return run_self_test()
 
-    if not args.demo and not args.replay and (not args.port or args.port == "auto"):
+    if not args.demo and not args.replay and not args.tcp and (not args.port or args.port == "auto"):
         args.port = auto_port()
         if not args.port:
             print("available serial ports:")
@@ -549,6 +580,8 @@ def main() -> int:
         source = DemoSource(app.on_packet)
     elif args.replay:
         source = ReplaySource(app.on_packet, args.replay)
+    elif args.tcp:
+        source = TcpSource(app.on_packet, args.tcp)
     else:
         source = SerialSource(app.on_packet, args.port, args.baud, args.record)
     app.source = source

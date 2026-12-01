@@ -58,6 +58,10 @@ cargo run --release --features 'idle-preview preview-color preview-track self-te
 # ZNCC P2 prototype
 cargo run --release --features 'idle-preview preview-color preview-track roi-gray zncc'
 
+# Wi-Fi AP: no data cable, 80x60 grayscale
+cargo run --release --features 'idle-preview preview-track telemetry-wifi'
+python3 tools/monitor/monitor.py --tcp 192.168.4.1:3333
+
 # Colour bar + injected TRACK for link/tracker testing
 cargo run --release --features 'idle-preview self-test'
 ```
@@ -68,10 +72,20 @@ cargo run --release --features 'idle-preview self-test'
 |---|---|---|
 | `telemetry` | UART0 / CH340 | `/dev/ttyUSB0`（Windows `COMx`） |
 | `telemetry-usb` | 原生 USB CDC | `/dev/ttyACM0` |
+| `telemetry-wifi` | Wi-Fi AP TCP | `192.168.4.1:3333` |
 
 `preview-track,telemetry` 必须用 CH340 的 `/dev/ttyUSB0`；如果只接了原生 USB，
 改用 `preview-track,telemetry-usb` 并指定 `/dev/ttyACM0`。monitor 不传 `--port`
 时会自动选一个存在的端口，并在 3 秒没有数据时打印提示。
+
+### Wi-Fi AP
+
+- SSID：`KIPTS-CAM`，开放网络；
+- 板子 IP：`192.168.4.1`，TCP 端口 `3333`；
+- **没有 DHCP 服务**，PC 需要设置静态 IPv4：`192.168.4.2/24`；
+- 当前 Wi-Fi 模式使用 **80×60 灰度**，约 5 fps；彩色/160×120 与 WiFi
+  栈同时启用会超出内部 SRAM；
+- 烧录时仍需 USB/CH340，烧录完成后可拔掉数据线，用外置 5V 供电。
 
 `idle-preview` implies `telemetry`. It keeps sending an 80x60 preview while the
 tracker is Idle, with a `state=0` status packet so the UI hides ROI/result

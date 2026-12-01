@@ -17,21 +17,38 @@
 
 use defmt::{info, warn};
 use embassy_executor::Spawner;
+#[cfg(feature = "telemetry-wifi")]
+use embassy_net::tcp::TcpSocket;
+#[cfg(feature = "telemetry-wifi")]
+use embassy_net::{
+    Config as NetConfig, Ipv4Address, Ipv4Cidr, Runner, Stack, StackResources, StaticConfigV4,
+};
 use embassy_sync::{
     blocking_mutex::raw::CriticalSectionRawMutex,
     channel::{Channel, Receiver, Sender},
 };
+#[cfg(feature = "telemetry-wifi")]
+use embassy_time::{Duration, Timer};
+#[cfg(feature = "telemetry-wifi")]
+use embedded_io_async_07::Write as _;
 use esp_hal::Async;
 use esp_hal::uart::{Config, UartTx};
 #[cfg(feature = "telemetry-usb")]
 use esp_hal::usb::usb_serial_jtag::{UsbSerialJtag, UsbSerialJtagTx};
+#[cfg(feature = "telemetry-wifi")]
+use esp_radio::wifi::{
+    Config as WifiConfig, ControllerConfig, Interface as WifiInterface, WifiController,
+    ap::AccessPointConfig,
+};
 use kipts_tracker_core::math::{clamp_i32, round_i32};
 use kipts_tracker_core::tracker::{TrackState, Tracker};
 #[cfg(not(feature = "preview-color"))]
 use kipts_tracker_core::vision::IMAGE_PIXELS;
 #[cfg(not(feature = "preview-hires"))]
 use kipts_tracker_core::vision::IMAGE_WIDTH;
-use kipts_tracker_core::vision::{PIXEL_TO_MM, RGB565_FRAME_BYTES, ROI_MAX};
+#[cfg(feature = "preview-color")]
+use kipts_tracker_core::vision::RGB565_FRAME_BYTES;
+use kipts_tracker_core::vision::{PIXEL_TO_MM, ROI_MAX};
 use static_cell::StaticCell;
 
 #[allow(
@@ -53,6 +70,7 @@ pub const PREVIEW_W: usize = 160;
 #[cfg(feature = "preview-hires")]
 pub const PREVIEW_H: usize = 120;
 pub const PREVIEW_BYTES: usize = PREVIEW_W * PREVIEW_H;
+#[cfg(feature = "preview-color")]
 pub const PREVIEW_FORMAT: u8 = if cfg!(feature = "preview-color") {
     2
 } else {
@@ -170,6 +188,10 @@ pub fn init(
 /// USB Serial/JTAG CDC variant. The CH340 UART remains available for flashing.
 #[cfg(feature = "telemetry-usb")]
 #[allow(
+    dead_code,
+    reason = "USB CDC is not selected when Wi-Fi telemetry is enabled"
+)]
+#[allow(
     clippy::large_stack_frames,
     reason = "the task token holds the preview future in the task pool"
 )]
@@ -209,6 +231,92 @@ async fn usb_tx_task(mut tx: UsbSerialJtagTx<'static, Async>, receiver: MonitorR
         {
             warn!("telemetry USB write failed");
         }
+    }
+}
+
+#[cfg(feature = "telemetry-wifi")]
+static WIFI_CONTROLLER: StaticCell<WifiController<'static>> = StaticCell::new();
+#[cfg(feature = "telemetry-wifi")]
+static NET_RESOURCES: StaticCell<StackResources<3>> = StaticCell::new();
+#[cfg(feature = "telemetry-wifi")]
+static TCP_RX: StaticCell<[u8; 2048]> = StaticCell::new();
+#[cfg(feature = "telemetry-wifi")]
+static TCP_TX: StaticCell<[u8; 16 * 1024]> = StaticCell::new();
+
+/// Wi-Fi AP + TCP server on `192.168.4.1:3333`.
+///
+/// The AP SSID is `KIPTS-CAM` and is open. DHCP is not provided; configure the
+/// PC to `192.168.4.2/24` with gateway `192.168.4.1` (or use a static route).
+#[cfg(feature = "telemetry-wifi")]
+#[allow(
+    clippy::large_stack_frames,
+    reason = "Wi-Fi controller construction runs once on the 180 KiB main stack"
+)]
+pub fn init_wifi(
+    wifi: esp_hal::peripherals::WIFI<'static>,
+    spawner: Spawner,
+) -> Option<MonitorSender> {
+    let ap = AccessPointConfig::default().with_ssid("KIPTS-CAM".try_into().ok()?);
+    let controller_config =
+        ControllerConfig::default().with_initial_config(WifiConfig::AccessPoint(ap));
+    let controller = match WifiController::new(wifi, controller_config) {
+        Ok(controller) => controller,
+        Err(error) => {
+            warn!("Wi-Fi AP init failed: {:?}", defmt::Debug2Format(&error));
+            return None;
+        }
+    };
+    WIFI_CONTROLLER.init(controller);
+
+    let interface = WifiInterface::access_point();
+    let net_config = NetConfig::ipv4_static(StaticConfigV4 {
+        address: Ipv4Cidr::new(Ipv4Address::new(192, 168, 4, 1), 24),
+        gateway: Some(Ipv4Address::new(192, 168, 4, 1)),
+        dns_servers: Default::default(),
+    });
+    let (stack, runner) = embassy_net::new(
+        interface,
+        net_config,
+        NET_RESOURCES.init(StackResources::new()),
+        0x1234_5678,
+    );
+
+    let channel = CHANNEL.init(Channel::new());
+    let sender = channel.sender();
+    spawner.spawn(net_task(runner).unwrap());
+    spawner.spawn(tcp_task(stack, channel.receiver()).unwrap());
+    info!("telemetry Wi-Fi AP KIPTS-CAM, tcp 192.168.4.1:3333");
+    Some(sender)
+}
+
+#[cfg(feature = "telemetry-wifi")]
+#[embassy_executor::task]
+async fn net_task(mut runner: Runner<'static, WifiInterface>) {
+    runner.run().await;
+}
+
+#[cfg(feature = "telemetry-wifi")]
+#[embassy_executor::task]
+async fn tcp_task(stack: Stack<'static>, receiver: MonitorReceiver) {
+    let rx = TCP_RX.init([0u8; 2048]);
+    let tx = TCP_TX.init([0u8; 16 * 1024]);
+    let mut socket = TcpSocket::new(stack, rx, tx);
+    socket.set_timeout(Some(Duration::from_secs(30)));
+    loop {
+        if let Err(error) = socket.accept(3333).await {
+            warn!("Wi-Fi TCP accept failed: {:?}", defmt::Debug2Format(&error));
+            Timer::after(Duration::from_secs(1)).await;
+            continue;
+        }
+        info!("Wi-Fi monitor connected");
+        loop {
+            let packet = receiver.receive().await;
+            if socket.write_all(packet.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+        socket.abort();
+        info!("Wi-Fi monitor disconnected");
     }
 }
 

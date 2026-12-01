@@ -223,6 +223,24 @@ p50 -49%、p95 -47%；默认构建不启用，命令见 README。
 cargo run --release --features 'idle-preview preview-color preview-track roi-gray zncc'
 ```
 
+### Wi-Fi AP TCP 监看
+
+`telemetry-wifi` 使用 `esp-radio` + `esp-radio-rtos-driver` + `embassy-net`：
+
+- 板子创建开放 AP `KIPTS-CAM`；
+- 静态 IP `192.168.4.1`，TCP `3333`；
+- PC 需要设置静态 IPv4 `192.168.4.2/24`（当前没有 DHCP server）；
+- 为节省内部 SRAM，WiFi 模式使用 80×60 灰度；彩色/160×120 与 WiFi 栈
+  同时启用会链接失败；
+- monitor 用 `--tcp 192.168.4.1:3333`，协议与串口完全一致。
+
+```bash
+cargo run --release --features 'idle-preview preview-track telemetry-wifi'
+python3 tools/monitor/monitor.py --tcp 192.168.4.1:3333
+```
+
+烧录完成后可以拔掉数据线，用外置 5V 供电，AP 会继续工作。
+
 ## 敏捷开发方式
 
 ### Sprint 0（本原型，已完成代码/可离线演示）

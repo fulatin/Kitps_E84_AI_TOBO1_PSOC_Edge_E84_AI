@@ -13,7 +13,7 @@ rustflags = [
 ]
 
 [unstable]
-build-std = ["core"]
+build-std = ["core", "alloc"]
 
 [env]
 DEFMT_LOG = "info"

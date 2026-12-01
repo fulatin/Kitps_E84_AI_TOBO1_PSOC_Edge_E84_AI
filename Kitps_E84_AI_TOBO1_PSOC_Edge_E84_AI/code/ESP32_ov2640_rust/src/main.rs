@@ -17,6 +17,9 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+#[cfg(feature = "telemetry-wifi")]
+extern crate alloc;
+
 mod board;
 mod camera;
 #[cfg(any(feature = "self-test", feature = "preview-track"))]
@@ -61,6 +64,13 @@ static CAMERA_CHUNK: ConstStaticCell<[u8; camera::STREAM_SIZE]> =
 )]
 #[esp_hal::main]
 fn main() -> ! {
+    #[cfg(feature = "telemetry-wifi")]
+    {
+        use esp_hal::ram;
+        esp_alloc::heap_allocator!(#[ram(reclaimed)] size: 64 * 1024);
+        esp_alloc::heap_allocator!(size: 32 * 1024);
+    }
+
     rtt_target::rtt_init_defmt!();
     info!("kipts-esp32s3 boot (no_std Rust rewrite)");
 
@@ -136,9 +146,15 @@ fn main() -> ! {
     let chunk = CAMERA_CHUNK.take();
     let executor = EXECUTOR.init(Executor::new());
     executor.run(|spawner| {
-        #[cfg(feature = "telemetry-usb")]
+        #[cfg(feature = "telemetry-wifi")]
+        let telemetry = telemetry::init_wifi(peripherals.WIFI, spawner);
+        #[cfg(all(feature = "telemetry-usb", not(feature = "telemetry-wifi")))]
         let telemetry = telemetry::init_usb(peripherals.USB_DEVICE, spawner);
-        #[cfg(all(feature = "telemetry", not(feature = "telemetry-usb")))]
+        #[cfg(all(
+            feature = "telemetry",
+            not(feature = "telemetry-usb"),
+            not(feature = "telemetry-wifi")
+        ))]
         let telemetry = telemetry::init(peripherals.UART0, peripherals.GPIO43, spawner);
 
         #[cfg(any(feature = "self-test", feature = "preview-track"))]

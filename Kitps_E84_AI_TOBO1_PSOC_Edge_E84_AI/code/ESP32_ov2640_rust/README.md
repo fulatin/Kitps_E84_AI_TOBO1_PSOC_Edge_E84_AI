@@ -91,6 +91,11 @@ cargo run --release --features 'idle-preview preview-color preview-track roi-gra
 # P2 ZNCC 匹配（抗亮度偏移，原型）
 cargo run --release --features 'idle-preview preview-color preview-track roi-gray zncc'
 
+# Wi-Fi AP 独立监看（80x60 灰度，无需数据线）
+cargo run --release --features 'idle-preview preview-track telemetry-wifi'
+# PC 连接 KIPTS-CAM，静态 IP 192.168.4.2/24，然后：
+# python3 tools/monitor/monitor.py --tcp 192.168.4.1:3333
+
 # 有自检：3 秒后注入 TRACK 并打开彩条
 cargo run --release --features 'idle-preview self-test'
 ```

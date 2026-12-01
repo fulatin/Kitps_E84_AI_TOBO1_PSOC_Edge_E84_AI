@@ -45,6 +45,8 @@ jobs:
         run: cargo build --release --features 'idle-preview preview-color preview-track roi-gray'
       - name: Build ZNCC
         run: cargo build --release --features 'idle-preview preview-color preview-track roi-gray zncc'
+      - name: Build WiFi
+        run: cargo build --release --features 'idle-preview preview-track telemetry-wifi'
       - name: Monitor protocol self-test
         run: python3 tools/monitor/monitor.py --self-test
       - name: Host tests

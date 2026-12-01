@@ -40,6 +40,9 @@ preview-color = ["telemetry-usb", "preview-hires"]
 roi-gray = []
 # P2: zero-mean normalized cross-correlation matcher (illumination robust).
 zncc = ["kipts-tracker-core/zncc"]
+# Wi-Fi AP + TCP telemetry. The board creates `KIPTS-CAM` (open) and serves
+# the existing monitor protocol on 192.168.4.1:3333.
+telemetry-wifi = ["telemetry", "dep:embassy-net", "dep:esp-alloc", "dep:esp-radio", "dep:esp-radio-rtos-driver", "esp-rtos/esp-radio"]
 
 [dependencies]
 critical-section = "1.2.0"
@@ -48,6 +51,11 @@ embassy-executor = { version = "0.10", features = ["executor-thread"] }
 embassy-sync = { version = "0.8", default-features = false }
 embassy-time = "0.5"
 embedded-io-async = "0.6"
+embedded-io-async-07 = { package = "embedded-io-async", version = "0.7" }
+embassy-net = { version = "0.9.1", default-features = false, features = ["tcp", "proto-ipv4", "medium-ethernet"], optional = true }
+esp-alloc = { version = "0.11.0", features = ["esp32s3", "defmt"], optional = true }
+esp-radio = { version = "1.0.0-beta.1", features = ["wifi", "esp32s3", "defmt"], optional = true }
+esp-radio-rtos-driver = { version = "0.4.2", features = ["esp32s3", "defmt"], optional = true }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["defmt", "esp32s3"] }
 esp-hal = { version = "~1.2.2", features = [
   "critical-section",
